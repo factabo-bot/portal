@@ -114,6 +114,55 @@ def same_head(a, b, n):
     return True
 
 
+# アプリが会話を開いただけで書き足す、会話の中身でない行の種類
+# 12/01 ノートPCのデスクトップアプリが写した会話を開いて5行足し、家のPCの続きを2日取り込めなかった
+META_TYPES = {"bridge-session", "cost-state", "last-prompt", "tools-used", "custom-title", "agent-name",
+              "mode", "session-owner", "atis-latch", "ai-title", "permission-mode", "tag"}
+
+
+def meta_only_tail(path, start, end):
+    """path の start〜end が管理用の行だけなら、その中身（バイト列）を返す。会話の行があれば None"""
+    with path.open("rb") as f:
+        f.seek(start)
+        data = f.read(end - start)
+    for line in data.splitlines():
+        if not line.strip():
+            continue
+        try:
+            t = json.loads(line).get("type")
+        except ValueError:
+            return None
+        if t not in META_TYPES:
+            return None
+    return data
+
+
+def take_over_meta(loc, drv, base, ls, ds, log, sid):
+    """このPCが base より後ろに管理用の行だけを足して相手とずれたとき、
+    相手の続き（置き場）を取り込み、このPCの管理用の行はその後ろへ回す。できたら新しい大きさを返す"""
+    if not (0 < base <= min(ls, ds)) or not same_head(loc, drv, base):
+        return None
+    meta = meta_only_tail(loc, base, ls)
+    end = last_nl(drv, ds)
+    if meta is None or end <= base:
+        return None
+    tmp = loc.with_name(loc.name + ".sync_tmp")
+    with tmp.open("wb") as fd, loc.open("rb") as fl:
+        left = base
+        while left > 0:
+            b = fl.read(min(1 << 20, left))
+            if not b:
+                break
+            fd.write(b)
+            left -= len(b)
+    append_tail(drv, tmp, base, end)
+    with tmp.open("ab") as fd:
+        fd.write(meta)
+    os.replace(tmp, loc)
+    log(f"sync: {sid[:8]} はこのPCが管理用の行だけ足していたので、相手の続きを取り込んだ")
+    return loc.stat().st_size
+
+
 def append_tail(src, dst, start, end):
     """src の start〜end を dst の後ろに足す（dst の長さは start と同じ前提）"""
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -206,7 +255,12 @@ def run(live=None, log=print):
                 if live.get(sid) == "busy":
                     continue
                 if ls > 0 and not same_head(loc, drv, ls):
-                    log(f"sync: {sid[:8]} は2台で別々に続いている（どちらも触らない）")
+                    size = take_over_meta(loc, drv, pulled.get(sid, 0), ls, ds, log, sid)
+                    if size:
+                        pulled[sid] = size
+                        changed = True
+                    else:
+                        log(f"sync: {sid[:8]} は2台で別々に続いている（どちらも触らない）")
                     continue
                 end = last_nl(drv, ds)
                 if end > max(ls, 0):
