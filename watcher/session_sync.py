@@ -137,30 +137,50 @@ def meta_only_tail(path, start, end):
     return data
 
 
-def take_over_meta(loc, drv, base, ls, ds, log, sid):
-    """このPCが base より後ろに管理用の行だけを足して相手とずれたとき、
-    相手の続き（置き場）を取り込み、このPCの管理用の行はその後ろへ回す。できたら新しい大きさを返す"""
-    if not (0 < base <= min(ls, ds)) or not same_head(loc, drv, base):
-        return None
-    meta = meta_only_tail(loc, base, ls)
-    end = last_nl(drv, ds)
+def common_lines(a, b):
+    """a と b が同じである先頭の長さ（行の切れ目にそろえる）"""
+    n = 0
+    with a.open("rb") as fa, b.open("rb") as fb:
+        while True:
+            x, y = fa.read(1 << 20), fb.read(1 << 20)
+            if x == y and x:
+                n += len(x)
+                continue
+            k = 0
+            m = min(len(x), len(y))
+            while k < m and x[k] == y[k]:
+                k += 1
+            i = x.rfind(b"\n", 0, k)
+            if i >= 0:
+                return n + i + 1
+            return last_nl(a, n) if n else 0
+
+
+def take_over_meta(meta_side, real_side, log, sid, label):
+    """meta_side が共通部分の後ろに管理用の行だけを足して real_side とずれたとき、
+    meta_side を「real_side の中身＋自分の管理用の行」に置き換える。できたら True
+    （次の回に、置き換えた側の管理用の行が相手へ写り、2つがそろう）"""
+    base = common_lines(meta_side, real_side)
+    ms, rs = meta_side.stat().st_size, real_side.stat().st_size
+    if base <= 0:
+        return False
+    meta = meta_only_tail(meta_side, base, ms)
+    end = last_nl(real_side, rs)
     if meta is None or end <= base:
-        return None
-    tmp = loc.with_name(loc.name + ".sync_tmp")
-    with tmp.open("wb") as fd, loc.open("rb") as fl:
-        left = base
+        return False
+    tmp = meta_side.with_name(meta_side.name + ".sync_tmp")
+    with tmp.open("wb") as fd, real_side.open("rb") as fr:
+        left = end
         while left > 0:
-            b = fl.read(min(1 << 20, left))
+            b = fr.read(min(1 << 20, left))
             if not b:
                 break
             fd.write(b)
             left -= len(b)
-    append_tail(drv, tmp, base, end)
-    with tmp.open("ab") as fd:
         fd.write(meta)
-    os.replace(tmp, loc)
-    log(f"sync: {sid[:8]} はこのPCが管理用の行だけ足していたので、相手の続きを取り込んだ")
-    return loc.stat().st_size
+    os.replace(tmp, meta_side)
+    log(f"sync: {sid[:8]} は{label}が管理用の行だけ足していたので、続きを取り込んだ")
+    return True
 
 
 def append_tail(src, dst, start, end):
@@ -239,7 +259,8 @@ def run(live=None, log=print):
                 continue
             if ls > ds:          # このPCの方が先へ進んでいる → 置き場へ足す
                 if ds > 0 and not same_head(loc, drv, ds):
-                    log(f"sync: {sid[:8]} は2台で別々に続いている（どちらも触らない）")
+                    if not take_over_meta(drv, loc, log, sid, "置き場（相手のPC）"):
+                        log(f"sync: {sid[:8]} は2台で別々に続いている（どちらも触らない）")
                     continue
                 end = last_nl(loc, ls)
                 if end > max(ds, 0):
@@ -255,9 +276,8 @@ def run(live=None, log=print):
                 if live.get(sid) == "busy":
                     continue
                 if ls > 0 and not same_head(loc, drv, ls):
-                    size = take_over_meta(loc, drv, pulled.get(sid, 0), ls, ds, log, sid)
-                    if size:
-                        pulled[sid] = size
+                    if take_over_meta(loc, drv, log, sid, "このPC"):
+                        pulled[sid] = loc.stat().st_size
                         changed = True
                     else:
                         log(f"sync: {sid[:8]} は2台で別々に続いている（どちらも触らない）")
