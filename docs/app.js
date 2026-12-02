@@ -289,7 +289,19 @@ function usageHtml() {
   return `<div class="usage">${one('アカウントA', 'vscode')}${one('アカウントB', 'desktop')}</div>`;
 }
 
+// 見出しの「新しく話す」：PCは使用量に余裕がある方のアプリで新しい会話を開く（ブラウザでは開かない）。スマホは claude.ai/code のまま
+function renderNewLink() {
+  const a = $('#ses-new');
+  if (!a || PHONE) return;
+  const c = chooseApp();
+  a.href = c.app === 'デスクトップ' ? 'claude://code/new' : 'vscode://anthropic.claude-code/open';
+  a.removeAttribute('target');
+  a.removeAttribute('rel');
+  a.title = `${acctName(Object.keys(ACCT_APP).find((k) => ACCT_APP[k] === c.app) || '') || c.app}（${c.app}）で開く。${c.why}`;
+}
+
 function renderSessions(data) {
+  renderNewLink();
   const el = $('#sessions');
   if (!data) { el.innerHTML = '<div class="muted">まだ届いていません（PCの見回り役が未起動）</div>'; return; }
   // 2台で写し合う会話は、両方のPCから届くことがある（取り込んだ直後など）。新しい方だけ残す
@@ -1304,3 +1316,6 @@ document.addEventListener('visibilitychange', () => {
   if (!w || Date.now() - new Date(w.current?.time || 0).getTime() > 30 * 60000) loadWeather();
   loadRemote();
 });
+
+// 最初に一度：セッションのデータが無くても「新しく話す」をアプリ向けにする
+renderNewLink();
