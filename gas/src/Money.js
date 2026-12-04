@@ -57,7 +57,8 @@ function stocks_() {
   var quotes = list.map(function (s) {
     var k = 'q1d_' + s.code;
     var c = cache.get(k);
-    if (c) return JSON.parse(c);
+    // 同じキャッシュを保有資産（Holdings.js の quote_）も使い、そちらは値段だけを入れる＝名前とコードはここで必ず付け直す
+    if (c) { var o = JSON.parse(c); o.code = s.code; o.name = s.name || s.code; return o; }
     var q = { code: s.code, name: s.name || s.code };
     try {
       var r = UrlFetchApp.fetch('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(s.code) + '?range=1d&interval=1d',
