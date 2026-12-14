@@ -5,7 +5,7 @@
 //   KEIHI_TOKEN  … 経費の振り分け専用（Keihi.js）。読める範囲・できる操作を絞ってある
 // 合言葉はURLに載せないため、問い合わせはすべて POST の本文で受ける。GET は生存確認だけ。
 
-var VERSION = 27;
+var VERSION = 28;
 var PEST_LOG_NAME = '発生予察_新着ログ.md';
 var LINKS_KEY = 'portal_links';
 var SESSIONS_KEY = 'portal_sessions';        // 旧：1台分だけ（11/27まで）。今は portal_sessions_<PC名> に1台ずつ
@@ -33,8 +33,13 @@ function doPost(e) {
     });
     var voice = {};   // まだ文字起こししていない音声の数 {日付: 件数}
     Object.keys(body.voice || {}).slice(0, 14).forEach(function (d) { if (/^\d{4}-\d{2}-\d{2}$/.test(d)) voice[d] = Math.max(0, Math.floor(Number(body.voice[d]) || 0)); });
+    var drafts = {};  // 録音から自動で作った作業記録の下書き {日付: {s: 'draft'|'stop', w: 一言}}（12/14〜）
+    Object.keys(body.drafts || {}).slice(-14).forEach(function (d) {
+      var x = body.drafts[d] || {};
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (x.s === 'draft' || x.s === 'stop')) drafts[d] = { s: x.s, w: String(x.w || '').slice(0, 40) };
+    });
     var host = String(body.host || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 30) || 'unknown';
-    var s = JSON.stringify({ voice: voice, at: new Date().toISOString(), host: host, sessions: (body.sessions || []).slice(0, 30), quota: quota });
+    var s = JSON.stringify({ voice: voice, drafts: drafts, at: new Date().toISOString(), host: host, sessions: (body.sessions || []).slice(0, 30), quota: quota });
     if (s.length > 8500) return json_({ ok: false, error: 'too_large' });
     props.setProperty(SESSIONS_PREFIX + host, s);   // PCごとに置く（2台から送っても上書きし合わない）
     props.deleteProperty(SESSIONS_KEY);
@@ -230,7 +235,7 @@ function sessions_(props) {
     pcs.push(d);
   });
   if (!pcs.length) return null;
-  var h = hidden_(props), list = [], quota = {}, voice = {}, voiceAt = '', at = '';
+  var h = hidden_(props), list = [], quota = {}, voice = {}, voiceAt = '', drafts = {}, draftsAt = '', at = '';
   pcs.forEach(function (d) {
     (d.sessions || []).forEach(function (s) { s.host = d.host; if (h[s.id] >= s.at) s.hide = 1; list.push(s); });
     // 2台の使用量は新しい方。ただし公式の値（est=false）が15分以内にあれば、推定より公式を採る
@@ -240,11 +245,12 @@ function sessions_(props) {
       if (!o || (good(n) && !good(o)) || (good(n) === good(o) && n.at > o.at)) quota[k] = n;
     });
     if (Object.keys(d.voice || {}).length && d.at > voiceAt) { voice = d.voice; voiceAt = d.at; }   // 音声の数は送ってきたPCの新しい方
+    if (d.drafts && d.at > draftsAt) { drafts = d.drafts; draftsAt = d.at; }  // 下書きの状態も（ドライブで共有なのでどのPCでも同じ）
     if (d.at > at) at = d.at;
   });
   list.sort(function (a, b) { return b.at - a.at; });
   return {
-    at: at, voice: voice, quota: quota, sessions: list.slice(0, 20),
+    at: at, voice: voice, drafts: drafts, quota: quota, sessions: list.slice(0, 20),
     hosts: pcs.map(function (d) { return { host: d.host, at: d.at }; }).sort(function (a, b) { return a.at < b.at ? 1 : -1; })
   };
 }

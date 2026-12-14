@@ -332,11 +332,23 @@ def voices():
             if p.suffix.lower() not in AUDIO:
                 continue
             m = re.search(r"(?<!\d)(\d{2})(\d{2})(\d{2})_\d{6}", p.name)      # 音声 261125_130102.m4a
+            r = re.search(r"(?<!\d)20(\d{2})(\d{2})(\d{2})\d{6}(?!\d)", p.name)  # レコーダー 20261214190705.WAV
+            m = m or r
             day = f"20{m[1]}-{m[2]}-{m[3]}" if m else time.strftime("%Y-%m-%d", time.localtime(p.stat().st_mtime))
             out[day] = out.get(day, 0) + 1
     except OSError:      # ドライブがまだ見えていない
         pass
     return out
+
+
+def diary_drafts():
+    """録音から自動で作った作業記録の下書きの状態 {日付: {"s": "draft"|"stop", "w": 一言}}（12/14〜）。
+    書くのは obsidian/_scripts/voice_import/voice_process.py、消すのは farm-diary（本人と直し終えたら）"""
+    try:
+        st = json.loads((VOICE / "_要約" / "_下書きの状態.json").read_text(encoding="utf-8"))
+        return {d: {"s": v.get("s", ""), "w": str(v.get("w", ""))[:40]} for d, v in sorted(st.items())[-14:]}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def summarize_on():
@@ -375,8 +387,9 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("quota save: " + repr(e)[:120])
     v = voices()
+    dd = diary_drafts()
     coarse = {k: (v["fh"] // 5, v["sd"] // 5) for k, v in q.items()}   # 5%刻みで変わったら送り直す
-    digest = hashlib.sha256(json.dumps([sessions, coarse, v], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps([sessions, coarse, v, dd], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     prev = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
     # 変化がなくても1時間に1回は送る（ポータル側で「最終更新」が古くならないように）。
     # sub の公式の値を持つPC（~/.claude-sub にログインした家のPC）は10分に1回。窓口は15分以内の公式の値を
@@ -385,7 +398,7 @@ def main():
     if prev.get("digest") == digest and time.time() - prev.get("sent", 0) < every and "--force" not in sys.argv:
         return
     body = json.dumps({"key": cfg["pushToken"], "type": "pushSessions", "host": socket.gethostname()[:30],
-                       "sessions": sessions, "quota": q, "voice": v}, ensure_ascii=False).encode("utf-8")
+                       "sessions": sessions, "quota": q, "voice": v, "drafts": dd}, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(cfg["url"], data=body, headers={"Content-Type": "text/plain;charset=utf-8"})
     with urllib.request.urlopen(req, timeout=90) as r:
         res = json.loads(r.read().decode("utf-8"))

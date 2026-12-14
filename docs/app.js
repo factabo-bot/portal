@@ -1197,7 +1197,10 @@ const MEMO_DRAFT = 'portal-memo-draft';
 const hexId = () => [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, '0')).join('');
 let diary = [];        // 記録にした日と、その会話
 const voiceOf = () => ((load(LS.remote, {}) || {}).sessions || {}).voice || {};
-function memoPrompt(date, n, v) {
+const draftsOf = () => ((load(LS.remote, {}) || {}).sessions || {}).drafts || {};   // 録音から自動で作った下書き（12/14〜）
+function memoPrompt(date, n, v, dr) {
+  if (dr && dr.s === 'draft') return `録音から自動で作った ${date} の作業記録の下書き（${dr.w}）を一緒に確認して直したいです（farm-diary スキル）。`;
+  if (dr && dr.s === 'stop') return `研修の作業記録を作ってください（farm-diary スキル、対象日 ${date}）。録音からの自動の下書きは「${dr.w}」で止まっています。そこから始めてください。`;
   const src = [n ? `ポータルの作業記録メモ${n}件` : '', v ? `音声${v}件` : '', 'アプリのその日の記録'].filter(Boolean).join('・');
   return `研修の作業記録を作ってください（farm-diary スキル、対象日 ${date}）。${src}を読んで始めてください。`;
 }
@@ -1210,20 +1213,22 @@ function diaryLink(d) {
 }
 function renderMemos() {
   $('#memo-count').textContent = memos.length ? `まだ記録にしていないメモ ${memos.length}件` : '';
-  const voice = voiceOf();
-  const days = [...new Set([...memos.map((m) => m.date), ...Object.keys(voice).filter((d) => voice[d])])].sort().reverse();
+  const voice = voiceOf(), drafts = draftsOf();
+  const days = [...new Set([...memos.map((m) => m.date), ...Object.keys(voice).filter((d) => voice[d]), ...Object.keys(drafts)])].sort().reverse();
   const wasOpen = !!$('#memos .mdone')?.open;
   $('#memos').innerHTML = days.map((d) => {
     const list = memos.filter((m) => m.date === d);
     const wd = WD[new Date(d.replace(/-/g, '/')).getDay()];
-    const prompt = memoPrompt(d, list.length, voice[d]);
+    const dr = drafts[d];
+    const prompt = memoPrompt(d, list.length, voice[d], dr);
+    const drTag = !dr ? '' : dr.s === 'draft' ? '　<b>下書きあり</b>' : `　止まった：${esc(dr.w)}`;
     let go;
     if (PHONE) go = `<button type="button" class="btn small" data-mcopy="${esc(d)}">文をコピーしてClaudeを開く</button>`;
     else {
       const a = chooseApp().app, b = a === 'VS Code' ? 'デスクトップ' : 'VS Code';
       go = `<a class="btn small" href="${esc(newUrl(a, prompt))}" title="${esc(quotaText(a))}">Claudeで記録にする（${a}）</a><a class="slink" href="${esc(newUrl(b, prompt))}" title="${esc(quotaText(b))}">${b}で</a>`;
     }
-    return `<div class="mday"><div class="mday-h"><b>${md(d)}（${wd}）${voice[d] ? `<span class="meta">　音声 ${voice[d]}件</span>` : ''}</b>${go}</div>${list.map((m) => `<div class="mitem"><div class="mtext">${esc(m.t)}</div>
+    return `<div class="mday"><div class="mday-h"><b>${md(d)}（${wd}）${voice[d] || dr ? `<span class="meta">${voice[d] ? `　音声 ${voice[d]}件` : ''}${drTag}</span>` : ''}</b>${go}</div>${list.map((m) => `<div class="mitem"><div class="mtext">${esc(m.t)}</div>
       <span class="mops"><button type="button" class="btn small ghost" data-medit="${esc(m.id)}">直す</button><button type="button" class="btn small ghost" data-mdel="${esc(m.id)}">消す</button></span></div>`).join('')}</div>`;
   }).join('') + (diary.length ? `<details class="mdone wses"${wasOpen ? ' open' : ''}><summary>記録にした日（${diary.length}）</summary>${diary.map((d) => {
     const u = diaryLink(d), wd = WD[new Date(d.date.replace(/-/g, '/')).getDay()];
@@ -1288,7 +1293,7 @@ $('#memos').addEventListener('click', async (e) => {
   }
   if (copy) {
     const n = memos.filter((m) => m.date === copy.dataset.mcopy).length;
-    copyAndOpenClaude(memoPrompt(copy.dataset.mcopy, n, voiceOf()[copy.dataset.mcopy]));
+    copyAndOpenClaude(memoPrompt(copy.dataset.mcopy, n, voiceOf()[copy.dataset.mcopy], draftsOf()[copy.dataset.mcopy]));
   }
 });
 
