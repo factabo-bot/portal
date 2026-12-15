@@ -1168,7 +1168,7 @@ $('#setup-form').addEventListener('submit', (e) => {
   }
 });
 
-$('#reload').addEventListener('click', () => { renderDate(); loadWeather(); loadRemote(); });
+$('#reload').addEventListener('click', () => { renderDate(); loadWeather(); loadRemote(); if (cfg.url && cfg.keihi) loadHoldings(); });
 
 // ---------- インストール（同じオリジンの他アプリがあるので、メニューでなくこのボタンから入れる）----------
 let deferredPrompt = null;
@@ -1320,7 +1320,14 @@ document.addEventListener('visibilitychange', () => {
   const w = load(LS.weather, null);
   if (!w || Date.now() - new Date(w.current?.time || 0).getTime() > 30 * 60000) loadWeather();
   loadRemote();
+  if (cfg.url && cfg.keihi) loadHoldings();
 });
+// 開きっぱなしの画面でも株価（保有資産の値段）を10分おきに読み直す（窓口のキャッシュも10分）
+setInterval(() => {
+  if (document.visibilityState !== 'visible' || !cfg.url) return;
+  loadRemote();
+  if (cfg.keihi) loadHoldings();
+}, 10 * 60000);
 
 // 最初に一度：セッションのデータが無くても「新しく話す」をアプリ向けにする
 renderNewLink();
